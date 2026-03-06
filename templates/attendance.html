@@ -1,0 +1,360 @@
+{% extends "base.html" %}
+
+{% block title %}Attendance - Face Attendance System{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1><i class="fas fa-clock"></i> Mark Attendance</h1>
+</div>
+
+<div class="attendance-container">
+    <div class="attendance-grid">
+        <!-- Camera Section -->
+        <div class="card">
+            <div class="card-header">
+                <h2><i class="fas fa-camera"></i> Face Recognition</h2>
+            </div>
+            <div class="card-body">
+                <div class="camera-section">
+                    <div class="camera-preview attendance-camera">
+                        <video id="attendanceVideo" autoplay playsinline></video>
+                        <canvas id="attendanceOverlay" class="face-overlay"></canvas>
+                        <canvas id="attendanceCanvas" style="display: none;"></canvas>
+                        <div id="attendanceCameraPlaceholder" class="camera-placeholder">
+                            <i class="fas fa-camera"></i>
+                            <p>Click "Start Camera" to begin attendance</p>
+                        </div>
+                    </div>
+                    
+                    <div class="camera-controls">
+                        <button type="button" id="startAttendanceCamera" class="btn btn-primary">
+                            <i class="fas fa-video"></i> Start Camera
+                        </button>
+                        <button type="button" id="markAttendance" class="btn btn-success" disabled>
+                            <i class="fas fa-check"></i> Mark Attendance
+                        </button>
+                        <button type="button" id="stopAttendanceCamera" class="btn btn-danger" style="display: none;">
+                            <i class="fas fa-stop"></i> Stop Camera
+                        </button>
+                    </div>
+                    
+                    <div id="attendanceFaceStatus" class="face-status">
+                        <div class="status-indicator">
+                            <i class="fas fa-circle"></i>
+                            <span id="attendanceFaceStatusText">Camera not started</span>
+                        </div>
+                    </div>
+                    
+                    <div id="attendanceStatus" class="attendance-status"></div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Result Section -->
+        <div class="card">
+            <div class="card-header">
+                <h2><i class="fas fa-user-check"></i> Attendance Result</h2>
+            </div>
+            <div class="card-body">
+                <div id="attendanceResult" class="attendance-result">
+                    <div class="result-placeholder">
+                        <i class="fas fa-user-clock"></i>
+                        <p>Position your face in front of the camera to mark attendance</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Today's Attendance -->
+    <div class="card mt-4">
+        <div class="card-header">
+            <h2><i class="fas fa-list"></i> Today's Attendance</h2>
+            <button type="button" id="refreshAttendance" class="btn btn-sm btn-secondary">
+                <i class="fas fa-sync"></i> Refresh
+            </button>
+        </div>
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="data-table" id="todayAttendanceTable">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Roll No.</th>
+                            <th>Class</th>
+                            <th>Entry Time</th>
+                            <th>Exit Time</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="todayAttendanceBody">
+                        <tr>
+                            <td colspan="6" class="text-center">Loading...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+<script>
+let attendanceStream = null;
+let isProcessing = false;
+let isModelLoaded = false;
+let faceDetectionInterval = null;
+let faceDetected = false;
+
+$(document).ready(async function() {
+    // Load face-api models
+    try {
+        await faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/');
+        isModelLoaded = true;
+        console.log('Face detection models loaded');
+    } catch (err) {
+        console.error('Error loading models:', err);
+    }
+    
+    // Start attendance camera
+    $('#startAttendanceCamera').on('click', async function() {
+        try {
+            attendanceStream = await navigator.mediaDevices.getUserMedia({ 
+                video: { 
+                    width: { ideal: 640 },
+                    height: { ideal: 480 },
+                    facingMode: 'user'
+                } 
+            });
+            
+            const video = document.getElementById('attendanceVideo');
+            video.srcObject = attendanceStream;
+            video.style.display = 'block';
+            $('#attendanceCameraPlaceholder').hide();
+            $('#markAttendance').prop('disabled', false);
+            $('#startAttendanceCamera').hide();
+            $('#stopAttendanceCamera').show();
+            
+            // Start face detection
+            startFaceDetection();
+            
+            // Load today's attendance
+            loadTodayAttendance();
+        } catch (err) {
+            alert('Error accessing camera: ' + err.message);
+        }
+    });
+    
+    function startFaceDetection() {
+        const video = document.getElementById('attendanceVideo');
+        const overlay = document.getElementById('attendanceOverlay');
+        const statusIndicator = $('#attendanceFaceStatus .fa-circle');
+        const statusText = $('#attendanceFaceStatusText');
+        
+        // Set overlay dimensions
+        overlay.width = video.videoWidth || 640;
+        overlay.height = video.videoHeight || 480;
+        
+        faceDetectionInterval = setInterval(async () => {
+            if (video.readyState === 4 && isModelLoaded) {
+                try {
+                    const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions());
+                    const ctx = overlay.getContext('2d');
+                    ctx.clearRect(0, 0, overlay.width, overlay.height);
+                    
+                    if (detections && detections.length > 0) {
+                        if (detections.length === 1) {
+                            // One face detected
+                            faceDetected = true;
+                            statusIndicator.css('color', '#22c55e');
+                            statusText.text('Face detected - Ready to mark attendance!');
+                            statusText.css('color', '#22c55e');
+                            
+                            // Draw green rectangle
+                            const detection = detections[0];
+                            const box = detection.box;
+                            ctx.strokeStyle = '#22c55e';
+                            ctx.lineWidth = 3;
+                            ctx.strokeRect(box.x, box.y, box.width, box.height);
+                            
+                            $('#markAttendance').prop('disabled', false);
+                        } else {
+                            faceDetected = false;
+                            statusIndicator.css('color', '#f59e0b');
+                            statusText.text('Multiple faces detected');
+                            statusText.css('color', '#f59e0b');
+                            
+                            $('#markAttendance').prop('disabled', true);
+                        }
+                    } else {
+                        faceDetected = false;
+                        statusIndicator.css('color', '#ef4444');
+                        statusText.text('No face detected - Position face in frame');
+                        statusText.css('color', '#ef4444');
+                        
+                        $('#markAttendance').prop('disabled', true);
+                    }
+                } catch (err) {
+                    console.error('Face detection error:', err);
+                }
+            }
+        }, 500);
+    }
+    
+    // Stop camera
+    $('#stopAttendanceCamera').on('click', function() {
+        if (attendanceStream) {
+            attendanceStream.getTracks().forEach(track => track.stop());
+        }
+        if (faceDetectionInterval) {
+            clearInterval(faceDetectionInterval);
+        }
+        $('#attendanceVideo').hide();
+        $('#attendanceCameraPlaceholder').show();
+        $('#markAttendance').prop('disabled', true);
+        $('#startAttendanceCamera').show();
+        $('#stopAttendanceCamera').hide();
+        
+        const ctx = document.getElementById('attendanceOverlay').getContext('2d');
+        ctx.clearRect(0, 0, 640, 480);
+    });
+    
+    // Mark attendance
+    $('#markAttendance').on('click', function() {
+        if (isProcessing) return;
+        
+        if (!faceDetected) {
+            alert('Please ensure your face is detected and centered in the frame.');
+            return;
+        }
+        
+        isProcessing = true;
+        $('#markAttendance').prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i> Processing...');
+        
+        const video = document.getElementById('attendanceVideo');
+        const canvas = document.getElementById('attendanceCanvas');
+        const context = canvas.getContext('2d');
+        
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        
+        const imageData = canvas.toDataURL('image/jpeg', 0.95);
+        
+        $.ajax({
+            url: '/mark-attendance',
+            type: 'POST',
+            data: { image: imageData },
+            success: function(response) {
+                if (response.success) {
+                    showResult(response.student, true);
+                    loadTodayAttendance();
+                } else {
+                    showResult({ message: response.message }, false);
+                }
+            },
+            error: function() {
+                showResult({ message: 'Error processing attendance' }, false);
+            },
+            complete: function() {
+                isProcessing = false;
+                $('#markAttendance').prop('disabled', false).html('<i class="fas fa-check"></i> Mark Attendance');
+            }
+        });
+    });
+    
+    // Refresh attendance
+    $('#refreshAttendance').on('click', function() {
+        loadTodayAttendance();
+    });
+    
+    function showResult(data, success) {
+        const resultDiv = $('#attendanceResult');
+        const statusDiv = $('#attendanceStatus');
+        
+        if (success) {
+            const type = data.type === 'entry' ? 'Entry' : 'Exit';
+            const badgeClass = data.status === 'Late' ? 'warning' : (data.status === 'Early Leave' ? 'danger' : 'success');
+            
+            resultDiv.html(`
+                <div class="result-success">
+                    <div class="result-icon success">
+                        <i class="fas fa-check-circle"></i>
+                    </div>
+                    <h3>${type} Marked!</h3>
+                    <div class="result-details">
+                        <p><strong>Name:</strong> ${data.name}</p>
+                        <p><strong>Roll No.:</strong> ${data.roll_number}</p>
+                        <p><strong>Class:</strong> ${data.class_name}</p>
+                        <p><strong>Time:</strong> ${data.time}</p>
+                        ${data.status ? `<p><strong>Status:</strong> <span class="badge badge-${badgeClass}">${data.status}</span></p>` : ''}
+                    </div>
+                </div>
+            `);
+            
+            statusDiv.html('<i class="fas fa-check-circle"></i> ' + data.name + ' - ' + type + ' at ' + data.time).removeClass('error').addClass('success');
+        } else {
+            resultDiv.html(`
+                <div class="result-error">
+                    <div class="result-icon error">
+                        <i class="fas fa-times-circle"></i>
+                    </div>
+                    <h3>Attendance Failed</h3>
+                    <p>${data.message}</p>
+                </div>
+            `);
+            
+            statusDiv.html('<i class="fas fa-times-circle"></i> ' + data.message).removeClass('success').addClass('error');
+        }
+    }
+    
+    function loadTodayAttendance() {
+        $.ajax({
+            url: '/get-today-attendance',
+            type: 'GET',
+            success: function(data) {
+                const tbody = $('#todayAttendanceBody');
+                tbody.empty();
+                
+                if (data.length === 0) {
+                    tbody.html('<tr><td colspan="6" class="text-center">No attendance records today</td></tr>');
+                    return;
+                }
+                
+                data.forEach(function(record) {
+                    let statusClass = 'success';
+                    if (record.status === 'Late') statusClass = 'warning';
+                    else if (record.status === 'Early Leave') statusClass = 'danger';
+                    
+                    tbody.append(`
+                        <tr>
+                            <td>${record.name}</td>
+                            <td>${record.roll_number}</td>
+                            <td>${record.class_name}</td>
+                            <td>${record.entry_time}</td>
+                            <td>${record.exit_time || '-'}</td>
+                            <td><span class="status-badge status-${statusClass}">${record.status}</span></td>
+                        </tr>
+                    `);
+                });
+            },
+            error: function() {
+                $('#todayAttendanceBody').html('<tr><td colspan="6" class="text-center">Error loading attendance</td></tr>');
+            }
+        });
+    }
+    
+    // Stop camera on page leave
+    $(window).on('beforeunload', function() {
+        if (attendanceStream) {
+            attendanceStream.getTracks().forEach(track => track.stop());
+        }
+        if (faceDetectionInterval) {
+            clearInterval(faceDetectionInterval);
+        }
+    });
+});
+</script>
+{% endblock %}

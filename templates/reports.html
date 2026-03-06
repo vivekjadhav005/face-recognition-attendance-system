@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+
+{% block title %}Reports - Face Attendance System{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1><i class="fas fa-chart-bar"></i> Attendance Reports</h1>
+</div>
+
+<div class="reports-container">
+    <!-- Filters -->
+    <div class="card">
+        <div class="card-header">
+            <h2><i class="fas fa-filter"></i> Filter Options</h2>
+        </div>
+        <div class="card-body">
+            <form id="reportForm" class="filter-form">
+                <div class="filter-grid">
+                    <div class="form-group">
+                        <label for="date_from">Date From</label>
+                        <input type="date" id="date_from" name="date_from">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="date_to">Date To</label>
+                        <input type="date" id="date_to" name="date_to">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="student_filter">Student</label>
+                        <select id="student_filter" name="student_id">
+                            <option value="">All Students</option>
+                        </select>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="class_filter">Class</label>
+                        <select id="class_filter" name="class_name">
+                            <option value="">All Classes</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="filter-actions">
+                    <button type="button" id="applyFilter" class="btn btn-primary">
+                        <i class="fas fa-search"></i> Apply Filters
+                    </button>
+                    <button type="button" id="resetFilter" class="btn btn-secondary">
+                        <i class="fas fa-redo"></i> Reset
+                    </button>
+                    <div class="export-buttons">
+                        <button type="button" id="exportCsv" class="btn btn-success">
+                            <i class="fas fa-file-csv"></i> Export CSV
+                        </button>
+                        <button type="button" id="exportExcel" class="btn btn-info">
+                            <i class="fas fa-file-excel"></i> Export Excel
+                        </button>
+                        <button type="button" id="printReport" class="btn btn-dark">
+                            <i class="fas fa-print"></i> Print
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Attendance Table -->
+    <div class="card mt-4">
+        <div class="card-header">
+            <h2><i class="fas fa-table"></i> Attendance Records</h2>
+            <span id="recordCount" class="record-count">0 records</span>
+        </div>
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="data-table" id="attendanceTable">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Name</th>
+                            <th>Roll No.</th>
+                            <th>Class</th>
+                            <th>Entry Time</th>
+                            <th>Exit Time</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="attendanceBody">
+                        <tr>
+                            <td colspan="7" class="text-center">Select date range and click Apply Filters</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Statistics Summary -->
+    <div class="card mt-4">
+        <div class="card-header">
+            <h2><i class="fas fa-chart-pie"></i> Summary Statistics</h2>
+        </div>
+        <div class="card-body">
+            <div class="stats-summary" id="statsSummary">
+                <div class="summary-item">
+                    <span class="summary-label">Total Records:</span>
+                    <span class="summary-value" id="totalRecords">0</span>
+                </div>
+                <div class="summary-item">
+                    <span class="summary-label">Present:</span>
+                    <span class="summary-value" id="presentCount">0</span>
+                </div>
+                <div class="summary-item">
+                    <span class="summary-label">Late:</span>
+                    <span class="summary-value" id="lateCount">0</span>
+                </div>
+                <div class="summary-item">
+                    <span class="summary-label">Early Leave:</span>
+                    <span class="summary-value" id="earlyLeaveCount">0</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+$(document).ready(function() {
+    // Load students and classes for filters
+    loadFilterOptions();
+    
+    // Set default date range (current month)
+    const today = new Date();
+    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+    $('#date_from').val(firstDay.toISOString().split('T')[0]);
+    $('#date_to').val(today.toISOString().split('T')[0]);
+    
+    // Apply filters
+    $('#applyFilter').on('click', function() {
+        loadAttendanceReport();
+    });
+    
+    // Reset filters
+    $('#resetFilter').on('click', function() {
+        $('#date_from').val('');
+        $('#date_to').val('');
+        $('#student_filter').val('');
+        $('#class_filter').val('');
+        loadAttendanceReport();
+    });
+    
+    // Export CSV
+    $('#exportCsv').on('click', function() {
+        const params = getFilterParams();
+        window.location.href = '/export-csv?' + $.param(params);
+    });
+    
+    // Export Excel
+    $('#exportExcel').on('click', function() {
+        const params = getFilterParams();
+        window.location.href = '/export-excel?' + $.param(params);
+    });
+    
+    // Print
+    $('#printReport').on('click', function() {
+        window.print();
+    });
+    
+    function loadFilterOptions() {
+        // Load students
+        $.ajax({
+            url: '/get-students-list',
+            type: 'GET',
+            success: function(data) {
+                data.forEach(function(student) {
+                    $('#student_filter').append($('<option>', {
+                        value: student.id,
+                        text: student.name + ' (' + student.roll_number + ')'
+                    }));
+                });
+            }
+        });
+        
+        // Load classes
+        $.ajax({
+            url: '/get-classes',
+            type: 'GET',
+            success: function(data) {
+                data.forEach(function(className) {
+                    $('#class_filter').append($('<option>', {
+                        value: className,
+                        text: className
+                    }));
+                });
+            }
+        });
+    }
+    
+    function getFilterParams() {
+        return {
+            date_from: $('#date_from').val(),
+            date_to: $('#date_to').val(),
+            student_id: $('#student_filter').val(),
+            class_name: $('#class_filter').val()
+        };
+    }
+    
+    function loadAttendanceReport() {
+        const params = getFilterParams();
+        
+        $.ajax({
+            url: '/get-attendance-report',
+            type: 'GET',
+            data: params,
+            success: function(data) {
+                const tbody = $('#attendanceBody');
+                tbody.empty();
+                
+                // Update record count
+                $('#recordCount').text(data.length + ' records');
+                
+                if (data.length === 0) {
+                    tbody.html('<tr><td colspan="7" class="text-center">No records found</td></tr>');
+                    updateSummary(0, 0, 0, 0);
+                    return;
+                }
+                
+                let present = 0, late = 0, earlyLeave = 0;
+                
+                data.forEach(function(record) {
+                    let statusClass = 'success';
+                    if (record.status === 'Late') {
+                        statusClass = 'warning';
+                        late++;
+                    } else if (record.status === 'Early Leave') {
+                        statusClass = 'danger';
+                        earlyLeave++;
+                    } else {
+                        present++;
+                    }
+                    
+                    tbody.append(`
+                        <tr>
+                            <td>${record.date}</td>
+                            <td>${record.name}</td>
+                            <td>${record.roll_number}</td>
+                            <td>${record.class_name}</td>
+                            <td>${record.entry_time}</td>
+                            <td>${record.exit_time || '-'}</td>
+                            <td><span class="status-badge status-${statusClass}">${record.status}</span></td>
+                        </tr>
+                    `);
+                });
+                
+                updateSummary(data.length, present, late, earlyLeave);
+            },
+            error: function() {
+                $('#attendanceBody').html('<tr><td colspan="7" class="text-center">Error loading data</td></tr>');
+            }
+        });
+    }
+    
+    function updateSummary(total, present, late, earlyLeave) {
+        $('#totalRecords').text(total);
+        $('#presentCount').text(present);
+        $('#lateCount').text(late);
+        $('#earlyLeaveCount').text(earlyLeave);
+    }
+});
+</script>
+{% endblock %}

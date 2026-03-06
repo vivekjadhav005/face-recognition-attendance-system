@@ -1,0 +1,324 @@
+{% extends "base.html" %}
+
+{% block title %}Register Student - Face Attendance System{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1><i class="fas fa-user-plus"></i> Register New Student</h1>
+    <a href="{{ url_for('students') }}" class="btn btn-secondary">
+        <i class="fas fa-arrow-left"></i> Back to Students
+    </a>
+</div>
+
+<div class="registration-container">
+    <form method="POST" action="{{ url_for('register_student') }}" id="registrationForm">
+        <div class="form-grid">
+            <!-- Student Information -->
+            <div class="card">
+                <div class="card-header">
+                    <h2><i class="fas fa-user"></i> Student Information</h2>
+                </div>
+                <div class="card-body">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="name">Full Name <span class="required">*</span></label>
+                            <input type="text" id="name" name="name" placeholder="Enter full name" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="roll_number">Roll Number <span class="required">*</span></label>
+                            <input type="text" id="roll_number" name="roll_number" placeholder="Enter roll number" required>
+                        </div>
+                    </div>
+                    
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="class_name">Class / Department <span class="required">*</span></label>
+                            <input type="text" id="class_name" name="class_name" placeholder="e.g., Computer Science" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="gender">Gender</label>
+                            <select id="gender" name="gender">
+                                <option value="">Select Gender</option>
+                                <option value="Male">Male</option>
+                                <option value="Female">Female</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                    </div>
+                    
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="mobile">Mobile Number</label>
+                            <input type="tel" id="mobile" name="mobile" placeholder="Enter mobile number">
+                        </div>
+                        <div class="form-group">
+                            <label for="email">Email ID</label>
+                            <input type="email" id="email" name="email" placeholder="Enter email address">
+                        </div>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="address">Address</label>
+                        <textarea id="address" name="address" rows="2" placeholder="Enter address (optional)"></textarea>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Face Capture -->
+            <div class="card">
+                <div class="card-header">
+                    <h2><i class="fas fa-camera"></i> Face Capture</h2>
+<span class="capture-info">Capture at least 1 clear face image</span>
+                </div>
+                <div class="card-body">
+                    <div class="camera-section">
+                        <div class="camera-preview">
+                            <video id="video" autoplay playsinline></video>
+                            <canvas id="overlay" class="face-overlay"></canvas>
+                            <canvas id="canvas" style="display: none;"></canvas>
+                            <div id="cameraPlaceholder" class="camera-placeholder">
+                                <i class="fas fa-camera"></i>
+                                <p>Click "Start Camera" to begin</p>
+                            </div>
+                        </div>
+                        
+                        <div class="camera-controls">
+                            <button type="button" id="startCamera" class="btn btn-primary">
+                                <i class="fas fa-video"></i> Start Camera
+                            </button>
+                            <button type="button" id="captureFace" class="btn btn-success" disabled>
+                                <i class="fas fa-camera"></i> Capture
+                            </button>
+                            <button type="button" id="retakeAll" class="btn btn-secondary" style="display: none;">
+                                <i class="fas fa-redo"></i> Retake All
+                            </button>
+                        </div>
+                        
+                        <div id="faceStatus" class="face-status">
+                            <div class="status-indicator">
+                                <i class="fas fa-circle"></i>
+                                <span id="faceStatusText">Camera not started</span>
+                            </div>
+                        </div>
+                        
+                        <div id="modelStatus" class="model-status"></div>
+                        
+                        <div class="captured-images">
+<h4>Captured Images: <span id="captureCount">0</span>/1 minimum</h4>
+                            <div id="imageContainer" class="image-grid"></div>
+                        </div>
+                        
+                        <input type="hidden" id="faceImages" name="face_images" value="">
+                        
+                        <div id="captureMessage" class="capture-message"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="form-actions">
+            <button type="submit" id="submitBtn" class="btn btn-primary btn-lg" disabled>
+                <i class="fas fa-save"></i> Register Student
+            </button>
+        </div>
+    </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let videoStream = null;
+let capturedImages = [];
+let isModelLoaded = false;
+let faceDetectionInterval = null;
+let faceDetected = false;
+const MIN_IMAGES = 1;
+
+$(document).ready(async function() {
+    // Show loading status
+    $('#modelStatus').html('<i class="fas fa-spinner fa-spin"></i> Loading face detection models...');
+    $('#faceStatusText').text('Loading models...');
+    
+    // Try to load face-api models
+    try {
+        const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
+        await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+        isModelLoaded = true;
+        $('#modelStatus').html('<i class="fas fa-check-circle"></i> Face detection ready').addClass('success').removeClass('error');
+        console.log('Face detection models loaded successfully');
+    } catch (err) {
+        console.error('Error loading face detection models:', err);
+        $('#modelStatus').html('<i class="fas fa-exclamation-triangle"></i> Face detection unavailable - capture will still work').addClass('warning');
+        isModelLoaded = false;
+    }
+    
+    // Start camera
+    $('#startCamera').on('click', async function() {
+        try {
+            videoStream = await navigator.mediaDevices.getUserMedia({ 
+                video: { 
+                    width: { ideal: 640 },
+                    height: { ideal: 480 },
+                    facingMode: 'user'
+                } 
+            });
+            
+            const video = document.getElementById('video');
+            video.srcObject = videoStream;
+            video.style.display = 'block';
+            $('#cameraPlaceholder').hide();
+            $('#captureFace').prop('disabled', false);
+            $('#startCamera').hide();
+            
+            if (isModelLoaded) {
+                startFaceDetection();
+            } else {
+                // If models not loaded, allow capture anyway
+                $('#faceStatusText').text('Camera ready - Click Capture to take photo');
+            }
+        } catch (err) {
+            alert('Error accessing camera: ' + err.message + '\n\nPlease ensure you have granted camera permissions.');
+        }
+    });
+    
+    function startFaceDetection() {
+        const video = document.getElementById('video');
+        const overlay = document.getElementById('overlay');
+        const statusIndicator = $('#faceStatus .fa-circle');
+        const statusText = $('#faceStatusText');
+        
+        // Set overlay dimensions to match video
+        setTimeout(() => {
+            overlay.width = video.videoWidth || 640;
+            overlay.height = video.videoHeight || 480;
+        }, 500);
+        
+        faceDetectionInterval = setInterval(async () => {
+            if (video.readyState === 4 && isModelLoaded) {
+                try {
+                    const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions());
+                    const ctx = overlay.getContext('2d');
+                    ctx.clearRect(0, 0, overlay.width, overlay.height);
+                    
+                    if (detections && detections.length > 0) {
+                        if (detections.length === 1) {
+                            // One face detected - good!
+                            faceDetected = true;
+                            statusIndicator.css('color', '#22c55e');
+                            statusText.text('Face detected - Ready to capture!');
+                            statusText.css('color', '#22c55e');
+                            
+                            // Draw green rectangle
+                            const detection = detections[0];
+                            const box = detection.box;
+                            ctx.strokeStyle = '#22c55e';
+                            ctx.lineWidth = 3;
+                            ctx.strokeRect(box.x, box.y, box.width, box.height);
+                        } else {
+                            // Multiple faces
+                            faceDetected = false;
+                            statusIndicator.css('color', '#f59e0b');
+                            statusText.text('Multiple faces detected - Only one person should be in frame');
+                            statusText.css('color', '#f59e0b');
+                        }
+                    } else {
+                        // No face detected
+                        faceDetected = false;
+                        statusIndicator.css('color', '#ef4444');
+                        statusText.text('No face detected - Position your face in the frame');
+                        statusText.css('color', '#ef4444');
+                    }
+                } catch (err) {
+                    console.error('Face detection error:', err);
+                }
+            }
+        }, 500);
+    }
+    
+    // Capture face
+    $('#captureFace').on('click', function() {
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const context = canvas.getContext('2d');
+        
+        // Set canvas to actual video dimensions
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+        
+        // Draw video frame to canvas
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        
+        // Get image data with higher quality
+        const imageData = canvas.toDataURL('image/jpeg', 0.95);
+        
+        if (capturedImages.length < 10) {
+            capturedImages.push(imageData);
+            
+            // Display captured image
+            const imgContainer = $('#imageContainer');
+            const imgDiv = $('<div class="captured-image"><img src="' + imageData + '" alt="Captured"><button type="button" class="remove-img">&times;</button></div>');
+            imgContainer.append(imgDiv);
+            
+            // Remove image functionality
+            imgDiv.find('.remove-img').on('click', function() {
+                const index = imgContainer.children().index(imgDiv);
+                capturedImages.splice(index, 1);
+                imgDiv.remove();
+                updateCaptureCount();
+            });
+            
+            updateCaptureCount();
+            
+            // Flash effect
+            $('.camera-preview').css('background', 'white').animate({ backgroundColor: 'transparent' }, 200);
+        }
+    });
+    
+    // Retake all
+    $('#retakeAll').on('click', function() {
+        capturedImages = [];
+        $('#imageContainer').empty();
+        updateCaptureCount();
+        
+        // Restart camera
+        if (videoStream) {
+            videoStream.getTracks().forEach(track => track.stop());
+        }
+        $('#startCamera').click();
+    });
+    
+    function updateCaptureCount() {
+        $('#captureCount').text(capturedImages.length);
+        $('#faceImages').val(capturedImages.join(','));
+        
+        if (capturedImages.length >= MIN_IMAGES) {
+            $('#captureMessage').html('<i class="fas fa-check-circle"></i> Enough images captured! You can capture more or submit.').removeClass('error').addClass('success');
+            $('#submitBtn').prop('disabled', false);
+            $('#retakeAll').show();
+        } else {
+            $('#captureMessage').html('<i class="fas fa-info-circle"></i> Capture at least ' + MIN_IMAGES + ' images').removeClass('success').addClass('error');
+            $('#submitBtn').prop('disabled', true);
+            $('#retakeAll').hide();
+        }
+    }
+    
+    // Form validation
+    $('#registrationForm').on('submit', function(e) {
+        if (capturedImages.length < MIN_IMAGES) {
+            e.preventDefault();
+            alert('Please capture at least ' + MIN_IMAGES + ' face images');
+        }
+    });
+    
+    // Stop camera on page leave
+    $(window).on('beforeunload', function() {
+        if (videoStream) {
+            videoStream.getTracks().forEach(track => track.stop());
+        }
+        if (faceDetectionInterval) {
+            clearInterval(faceDetectionInterval);
+        }
+    });
+});
+</script>
+{% endblock %}

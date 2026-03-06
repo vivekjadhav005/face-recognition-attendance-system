@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Face Attendance System{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    {% block extra_css %}{% endblock %}
+</head>
+<body>
+    {% if session.get('admin_id') %}
+    <div class="sidebar">
+        <div class="sidebar-header">
+            <h2><i class="fas fa-id-card"></i> Face Attend</h2>
+        </div>
+        <ul class="nav-menu">
+            <li class="{% if request.endpoint == 'dashboard' %}active{% endif %}">
+                <a href="{{ url_for('dashboard') }}"><i class="fas fa-tachometer-alt"></i> Dashboard</a>
+            </li>
+            <li class="{% if request.endpoint == 'students' or request.endpoint == 'register_student' or request.endpoint == 'edit_student' %}active{% endif %}">
+                <a href="{{ url_for('students') }}"><i class="fas fa-users"></i> Students</a>
+            </li>
+            <li class="{% if request.endpoint == 'attendance' %}active{% endif %}">
+                <a href="{{ url_for('attendance') }}"><i class="fas fa-clock"></i> Attendance</a>
+            </li>
+            <li class="{% if request.endpoint == 'reports' %}active{% endif %}">
+                <a href="{{ url_for('reports') }}"><i class="fas fa-chart-bar"></i> Reports</a>
+            </li>
+            <li>
+                <a href="{{ url_for('logout') }}"><i class="fas fa-sign-out-alt"></i> Logout</a>
+            </li>
+        </ul>
+    </div>
+    
+    <div class="main-content">
+        <div class="top-bar">
+            <div class="user-info">
+                <span>Welcome, <strong>{{ session.get('username') }}</strong></span>
+            </div>
+        </div>
+        
+        <div class="content">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    <div class="flash-messages">
+                        {% for category, message in messages %}
+                            <div class="alert alert-{{ category }}">
+                                {{ message }}
+                                <span class="close-alert">&times;</span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+            
+            {% block content %}{% endblock %}
+        </div>
+    </div>
+    {% else %}
+    <div class="login-page">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}">
+                            {{ message }}
+                            <span class="close-alert">&times;</span>
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+        
+        {% block login_content %}{% endblock %}
+    </div>
+    {% endif %}
+
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    {% block extra_js %}{% endblock %}
+</body>
+</html>

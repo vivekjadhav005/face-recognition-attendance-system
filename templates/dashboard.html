@@ -1,0 +1,491 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - Face Attendance System{% endblock %}
+
+{% block extra_css %}{% endblock %}
+
+{% block content %}
+<div class="dashboard">
+    <h1><i class="fas fa-tachometer-alt"></i> Dashboard</h1>
+    
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-icon" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);">
+                <i class="fas fa-users"></i>
+            </div>
+            <div class="stat-info">
+                <h3>{{ total_students }}</h3>
+                <p>Total Students</p>
+            </div>
+        </div>
+        
+        <div class="stat-card">
+            <div class="stat-icon" style="background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%);">
+                <i class="fas fa-check-circle"></i>
+            </div>
+            <div class="stat-info">
+                <h3>{{ present_today }}</h3>
+                <p>Present Today</p>
+            </div>
+        </div>
+        
+        <div class="stat-card">
+            <div class="stat-icon" style="background: linear-gradient(135deg, #eb3349 0%, #f45c43 100%);">
+                <i class="fas fa-times-circle"></i>
+            </div>
+            <div class="stat-info">
+                <h3>{{ absent_today }}</h3>
+                <p>Absent Today</p>
+            </div>
+        </div>
+        
+        <div class="stat-card">
+            <div class="stat-icon" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);">
+                <i class="fas fa-exclamation-triangle"></i>
+            </div>
+            <div class="stat-info">
+                <h3>{{ late_today }}</h3>
+                <p>Late Arrivals</p>
+            </div>
+        </div>
+        
+        <div class="stat-card">
+            <div class="stat-icon" style="background: linear-gradient(135deg, #f59e0b 0%, #fbbf24 100%);">
+                <i class="fas fa-sign-out-alt"></i>
+            </div>
+            <div class="stat-info">
+                <h3>{{ early_leave_today }}</h3>
+                <p>Early Exit</p>
+            </div>
+        </div>
+        
+        <div class="stat-card highlight">
+            <div class="stat-icon" style="background: linear-gradient(135deg, #3b82f6 0%, #60a5fa 100%);">
+                <i class="fas fa-percentage"></i>
+            </div>
+            <div class="stat-info">
+                <h3>{{ monthly_percentage }}%</h3>
+                <p>Monthly Attendance</p>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Charts Section -->
+    <div class="analytics-grid">
+        <div class="card">
+            <div class="card-header">
+                <h2><i class="fas fa-chart-bar"></i> Weekly Attendance</h2>
+            </div>
+            <div class="card-body">
+                <div class="chart-container">
+                    <canvas id="weeklyChart"></canvas>
+                </div>
+            </div>
+        </div>
+        
+        <div class="card">
+            <div class="card-header">
+                <h2><i class="fas fa-chart-pie"></i> Today's Distribution</h2>
+            </div>
+            <div class="card-body">
+                <div class="chart-container">
+                    <canvas id="pieChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Heatmap Section -->
+    <div class="card mb-4">
+        <div class="card-header">
+            <h2><i class="fas fa-calendar-alt"></i> Attendance Heatmap (This Month)</h2>
+        </div>
+        <div class="card-body">
+            <div class="heatmap-container">
+                <div class="heatmap" id="heatmap"></div>
+            </div>
+            <div class="heatmap-legend mt-3">
+                <span class="me-2">Less</span>
+                <span class="heatmap-day heatmap-level-0" style="display: inline-block; width: 20px; height: 20px;"></span>
+                <span class="heatmap-day heatmap-level-1" style="display: inline-block; width: 20px; height: 20px;"></span>
+                <span class="heatmap-day heatmap-level-2" style="display: inline-block; width: 20px; height: 20px;"></span>
+                <span class="heatmap-day heatmap-level-3" style="display: inline-block; width: 20px; height: 20px;"></span>
+                <span class="heatmap-day heatmap-level-4" style="display: inline-block; width: 20px; height: 20px;"></span>
+                <span class="ms-2">More</span>
+            </div>
+        </div>
+    </div>
+    
+    <!-- AI Prediction Section -->
+    <div class="card mb-4">
+        <div class="card-header">
+            <h2><i class="fas fa-robot"></i> AI Attendance Prediction & Risk Analysis</h2>
+            <button type="button" id="refreshPrediction" class="btn btn-sm btn-secondary">
+                <i class="fas fa-sync"></i> Refresh
+            </button>
+        </div>
+        <div class="card-body">
+            <div id="aiPredictionContent">
+                <div class="text-center py-4">
+                    <i class="fas fa-spinner fa-spin fa-2x"></i>
+                    <p>Loading AI predictions...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="dashboard-grid">
+        <div class="card">
+            <div class="card-header">
+                <h2><i class="fas fa-history"></i> Recent Attendance</h2>
+            </div>
+            <div class="card-body">
+                {% if recent_attendance %}
+                <div class="table-responsive">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Name</th>
+                                <th>Roll No.</th>
+                                <th>Entry</th>
+                                <th>Exit</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for record in recent_attendance %}
+                            <tr>
+                                <td>{{ record.date }}</td>
+                                <td>{{ record.name }}</td>
+                                <td>{{ record.roll_number }}</td>
+                                <td>{{ record.entry_time }}</td>
+                                <td>{{ record.exit_time or '-' }}</td>
+                                <td>
+                                    <span class="status-badge status-{{ record.status|lower|replace(' ', '-') }}">
+                                        {{ record.status }}
+                                    </span>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <p class="no-data">No attendance records yet</p>
+                {% endif %}
+            </div>
+        </div>
+        
+        <div class="card">
+            <div class="card-header">
+                <h2><i class="fas fa-user-plus"></i> Recent Students</h2>
+            </div>
+            <div class="card-body">
+                {% if recent_students %}
+                <div class="student-list">
+                    {% for student in recent_students %}
+                    <div class="student-item">
+                        <div class="student-avatar">
+                            {% if student.image_path %}
+                            <img src="{{ url_for('static', filename=student.image_path) }}" alt="{{ student.name }}">
+                            {% else %}
+                            <i class="fas fa-user"></i>
+                            {% endif %}
+                        </div>
+                        <div class="student-details">
+                            <h4>{{ student.name }}</h4>
+                            <p>{{ student.roll_number }} - {{ student.class_name }}</p>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p class="no-data">No students registered yet</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    
+    <div class="card">
+        <div class="card-header">
+            <h2><i class="fas fa-chart-pie"></i> Monthly Overview</h2>
+        </div>
+        <div class="card-body">
+            <div class="monthly-stats">
+                <div class="monthly-stat">
+                    <span class="monthly-value">{{ monthly_days }}</span>
+                    <span class="monthly-label">Working Days This Month</span>
+                </div>
+                <div class="monthly-stat">
+                    {% if monthly_days > 0 %}
+                    <span class="monthly-value">{{ monthly_percentage }}%</span>
+                    <span class="monthly-label">Monthly Attendance %</span>
+                    {% else %}
+                    <span class="monthly-value">0%</span>
+                    <span class="monthly-label">Monthly Attendance %</span>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+$(document).ready(function() {
+    // Load dashboard analytics
+    loadDashboardAnalytics();
+    loadHeatmap();
+    loadAIPrediction();
+    
+    // Refresh button for AI prediction
+    $('#refreshPrediction').on('click', function() {
+        loadAIPrediction();
+    });
+    
+    // Auto-refresh every 30 seconds
+    setInterval(function() {
+        loadDashboardAnalytics();
+    }, 30000);
+});
+
+function loadDashboardAnalytics() {
+    $.ajax({
+        url: '/api/dashboard-analytics',
+        type: 'GET',
+        success: function(data) {
+            // Weekly Chart
+            const weeklyCtx = document.getElementById('weeklyChart');
+            if (weeklyCtx) {
+                if (window.weeklyChartInstance) {
+                    window.weeklyChartInstance.destroy();
+                }
+                
+                window.weeklyChartInstance = new Chart(weeklyCtx, {
+                    type: 'bar',
+                    data: {
+                        labels: data.weekly_data.map(d => d.day),
+                        datasets: [{
+                            label: 'Present',
+                            data: data.weekly_data.map(d => d.present),
+                            backgroundColor: '#10b981',
+                            borderRadius: 4
+                        }, {
+                            label: 'Late',
+                            data: data.weekly_data.map(d => d.late),
+                            backgroundColor: '#f59e0b',
+                            borderRadius: 4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                position: 'top'
+                            }
+                        },
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                ticks: {
+                                    stepSize: 1
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            
+            // Pie Chart
+            const pieCtx = document.getElementById('pieChart');
+            if (pieCtx) {
+                if (window.pieChartInstance) {
+                    window.pieChartInstance.destroy();
+                }
+                
+                window.pieChartInstance = new Chart(pieCtx, {
+                    type: 'doughnut',
+                    data: {
+                        labels: ['Present', 'Absent', 'Late', 'Early Leave'],
+                        datasets: [{
+                            data: [
+                                data.present_today,
+                                data.absent_today,
+                                data.late_today,
+                                data.early_leave_today
+                            ],
+                            backgroundColor: [
+                                '#10b981',
+                                '#ef4444',
+                                '#f59e0b',
+                                '#8b5cf6'
+                            ]
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                position: 'right'
+                            }
+                        }
+                    }
+                });
+            }
+        },
+        error: function() {
+            console.error('Error loading dashboard analytics');
+        }
+    });
+}
+
+function loadHeatmap() {
+    $.ajax({
+        url: '/api/attendance-heatmap',
+        type: 'GET',
+        success: function(data) {
+            const heatmapContainer = $('#heatmap');
+            heatmapContainer.empty();
+            
+            data.forEach(function(day) {
+                let level = 0;
+                if (day.percentage > 0 && day.percentage <= 25) level = 1;
+                else if (day.percentage > 25 && day.percentage <= 50) level = 2;
+                else if (day.percentage > 50 && day.percentage <= 75) level = 3;
+                else if (day.percentage > 75) level = 4;
+                
+                const heatmapDay = $(
+                    '<div class="heatmap-day heatmap-level-' + level + '" ' +
+                    'title="' + day.date + ': ' + day.count + ' students (' + day.percentage + '%)">' +
+                    day.day +
+                    '</div>'
+                );
+                heatmapContainer.append(heatmapDay);
+            });
+        },
+        error: function() {
+            console.error('Error loading heatmap data');
+        }
+    });
+}
+
+function loadAIPrediction() {
+    var content = $('#aiPredictionContent');
+    content.html(
+        '<div class="text-center py-4">' +
+        '<i class="fas fa-spinner fa-spin fa-2x"></i>' +
+        '<p>Loading AI predictions...</p>' +
+        '</div>'
+    );
+    
+    $.ajax({
+        url: '/api/ai-prediction',
+        type: 'GET',
+        success: function(data) {
+            if (data.predictions.length === 0) {
+                content.html('<p class="no-data">No attendance data available for prediction</p>');
+                return;
+            }
+            
+            var html = '';
+            
+            // At Risk Summary
+            if (data.at_risk_students.length > 0) {
+                html += '<div class="alert alert-warning mb-4">' +
+                    '<strong><i class="fas fa-exclamation-triangle"></i> Attention:</strong> ' +
+                    data.total_at_risk + ' student(s) are at risk of falling below 75% attendance threshold.' +
+                    '</div>';
+            }
+            
+            // At Risk Students Table
+            if (data.at_risk_students.length > 0) {
+                html += '<h4 class="mb-3">At Risk Students</h4>' +
+                    '<div class="table-responsive mb-4">' +
+                    '<table class="data-table">' +
+                    '<thead><tr><th>Name</th><th>Roll No.</th><th>Class</th><th>Attendance %</th><th>Risk Level</th></tr></thead>' +
+                    '<tbody>';
+                
+                data.at_risk_students.forEach(function(student) {
+                    var riskClass = student.risk_level === 'high' ? 'risk-high' : 'risk-medium';
+                    html += '<tr>' +
+                        '<td>' + student.name + '</td>' +
+                        '<td>' + student.roll_number + '</td>' +
+                        '<td>' + student.class_name + '</td>' +
+                        '<td>' + student.attendance_percentage + '%</td>' +
+                        '<td><span class="risk-badge ' + riskClass + '">' + student.risk_level.toUpperCase() + '</span></td>' +
+                        '</tr>';
+                });
+                
+                html += '</tbody></table></div>';
+            }
+            
+            // All Predictions
+            html += '<h4 class="mb-3">All Students Attendance Trend</h4>';
+            html += '<div class="table-responsive">';
+            html += '<table class="data-table">';
+            html += '<thead><tr><th>Name</th><th>Roll No.</th><th>Class</th><th>Attendance %</th><th>Trend</th><th>Status</th></tr></thead>';
+            html += '<tbody>';
+            
+            data.predictions.forEach(function(p) {
+                var trendClass = 'trend-stable';
+                var trendIcon = 'fa-minus';
+                if (p.trend > 0) {
+                    trendClass = 'trend-up';
+                    trendIcon = 'fa-arrow-up';
+                } else if (p.trend < 0) {
+                    trendClass = 'trend-down';
+                    trendIcon = 'fa-arrow-down';
+                }
+                
+                var riskClass = 'risk-low';
+                if (p.risk_level === 'high') riskClass = 'risk-high';
+                else if (p.risk_level === 'medium') riskClass = 'risk-medium';
+                
+                html += '<tr>' +
+                    '<td>' + p.name + '</td>' +
+                    '<td>' + p.roll_number + '</td>' +
+                    '<td>' + p.class_name + '</td>' +
+                    '<td>' + p.attendance_percentage + '%</td>' +
+                    '<td><span class="trend-indicator ' + trendClass + '"><i class="fas ' + trendIcon + '"></i>' + Math.abs(p.trend) + '%</span></td>' +
+                    '<td><span class="risk-badge ' + riskClass + '">' + p.status + '</span></td>' +
+                    '</tr>';
+            });
+            
+            html += '</tbody></table></div>';
+            content.html(html);
+        },
+        error: function() {
+            content.html('<p class="text-danger">Error loading AI predictions</p>');
+        }
+    });
+}
+
+// Function to show notification
+function showNotification(message, type) {
+    if (type === undefined) type = 'info';
+    var toast = $('<div class="notification-toast notification-' + type + '">' + message + '</div>');
+    $('body').append(toast);
+    
+    setTimeout(function() {
+        toast.fadeOut(function() {
+            $(this).remove();
+        });
+    }, 5000);
+}
+
+// Function to play success sound
+function playSuccessSound() {
+    var audio = document.getElementById('successSound');
+    if (audio) {
+        audio.play().catch(function(e) {
+            console.log('Audio play failed:', e);
+        });
+    }
+}
+</script>
+{% endblock %}
