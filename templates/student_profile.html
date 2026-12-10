@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+
+{% block title %}Student Profile - Face Attendance System{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1><i class="fas fa-id-card"></i> Student Profile</h1>
+    <div class="student-profile-actions">
+        <a href="{{ url_for('students') }}" class="btn btn-secondary">
+            <i class="fas fa-arrow-left"></i> Back to Students
+        </a>
+        <a href="{{ url_for('edit_student', student_id=student.id) }}" class="btn btn-primary">
+            <i class="fas fa-edit"></i> Edit Student
+        </a>
+    </div>
+</div>
+
+<section class="student-profile">
+    <div class="card student-profile-header">
+        <div class="student-profile-photo">
+            {% if photo_url %}
+            <img src="{{ photo_url }}" alt="Photograph of {{ student.name }}">
+            {% else %}
+            <div class="student-profile-photo-placeholder" aria-label="No photograph available">
+                <i class="fas fa-user"></i>
+                <span>Photo unavailable</span>
+            </div>
+            {% endif %}
+        </div>
+        <div class="student-profile-summary">
+            <span class="student-profile-id">Student ID: {{ student.id }}</span>
+            <h2>{{ student.name }}</h2>
+            <p>{{ student.course or student.class_name or '-' }}</p>
+        </div>
+    </div>
+
+    <div class="student-profile-sections">
+        <section class="card">
+            <div class="card-header">
+                <h2><i class="fas fa-user"></i> Personal Information</h2>
+            </div>
+            <div class="card-body">
+                <dl class="student-profile-details">
+                    <div>
+                        <dt>Full Name</dt>
+                        <dd>{{ student.name }}</dd>
+                    </div>
+                    <div>
+                        <dt>Date of Birth</dt>
+                        <dd>{{ student.date_of_birth or '-' }}</dd>
+                    </div>
+                    <div>
+                        <dt>Gender</dt>
+                        <dd>{{ student.gender or '-' }}</dd>
+                    </div>
+                    <div>
+                        <dt>Mobile Number</dt>
+                        <dd>{{ student.mobile or '-' }}</dd>
+                    </div>
+                    <div>
+                        <dt>Email ID</dt>
+                        <dd>{{ student.email or '-' }}</dd>
+                    </div>
+                    <div class="student-profile-address">
+                        <dt>Address</dt>
+                        <dd>{{ student.address or '-' }}</dd>
+                    </div>
+                </dl>
+            </div>
+        </section>
+
+        <section class="card">
+            <div class="card-header">
+                <h2><i class="fas fa-graduation-cap"></i> Academic Information</h2>
+            </div>
+            <div class="card-body">
+                <dl class="student-profile-details">
+                    <div>
+                        <dt>Roll Number</dt>
+                        <dd>{{ student.roll_number or '-' }}</dd>
+                    </div>
+                    <div>
+                        <dt>PRN Number</dt>
+                        <dd>{{ student.prn_number or '-' }}</dd>
+                    </div>
+                    <div>
+                        <dt>Course</dt>
+                        <dd>{{ student.course or student.class_name or '-' }}</dd>
+                    </div>
+                    <div>
+                        <dt>Academic Year</dt>
+                        <dd>{{ student.academic_year or '-' }}</dd>
+                    </div>
+                    <div>
+                        <dt>Division</dt>
+                        <dd>{{ student.division or '-' }}</dd>
+                    </div>
+                </dl>
+            </div>
+        </section>
+    </div>
+</section>
+{% endblock %}

@@ -35,11 +35,42 @@ def init_db():
             email TEXT,
             gender TEXT,
             address TEXT,
+            date_of_birth TEXT,
+            prn_number TEXT,
+            course TEXT,
+            academic_year TEXT,
+            division TEXT,
             face_encoding BLOB,
             image_path TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             status TEXT DEFAULT 'active'
         )
+    ''')
+
+    student_columns = {
+        row['name'] for row in cursor.execute('PRAGMA table_info(students)')
+    }
+    new_student_columns = {
+        'date_of_birth': 'TEXT',
+        'prn_number': 'TEXT',
+        'course': 'TEXT',
+        'academic_year': 'TEXT',
+        'division': 'TEXT',
+    }
+    for column_name, column_type in new_student_columns.items():
+        if column_name not in student_columns:
+            cursor.execute(
+                f'ALTER TABLE students ADD COLUMN {column_name} {column_type}'
+            )
+
+    cursor.execute('''
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_students_prn_number
+        ON students (prn_number COLLATE NOCASE)
+        WHERE prn_number IS NOT NULL AND prn_number != ''
+    ''')
+    cursor.execute('''
+        UPDATE students SET course = class_name
+        WHERE course IS NULL OR course = ''
     ''')
     
     # Create attendance table

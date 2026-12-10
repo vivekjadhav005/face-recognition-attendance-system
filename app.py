@@ -1,20 +1,33 @@
 import os
 import io
 import base64
+import binascii
 import pickle
+import sqlite3
+import uuid
+import re
 import numpy as np
 import cv2
 from datetime import datetime, timedelta
-from flask import Flask, render_template, request, redirect, url_for, session, jsonify, send_file, flash
+from flask import Flask, abort, render_template, request, redirect, url_for, session, jsonify, send_file, flash
 from werkzeug.security import generate_password_hash, check_password_hash
 import face_recognition
 from config import (
     SECRET_KEY, DEBUG, TOLERANCE, NUMBER_OF_TIMES_TO_UP_SAMPLE,
     LATE_THRESHOLD_HOUR, LATE_THRESHOLD_MINUTE, EARLY_EXIT_HOUR, EARLY_EXIT_MINUTE,
-    FACE_IMAGES_FOLDER, MIN_FACE_IMAGES, DATABASE
+    FACE_IMAGES_FOLDER
 )
 from database import get_db_connection, init_db, row_to_dict, row_to_dicts
 import pandas as pd
+from reporting import (
+    ReportFilterError,
+    ReportNotFoundError,
+    build_report_data,
+    create_csv_report,
+    create_excel_report,
+    create_pdf_report,
+    get_report_filter_options,
+)
 
 # Create Flask app
 app = Flask(__name__)
@@ -183,115 +196,231 @@ def students():
     return render_template('students.html', students=row_to_dicts(students_list))
 
 
+@app.route('/view-student/<int:student_id>')
+@login_required
+def view_student(student_id):
+    """Display a student's profile"""
+    conn = get_db_connection()
+    student = conn.execute(
+        'SELECT * FROM students WHERE id = ?',
+        (student_id,)
+    ).fetchone()
+    conn.close()
+
+    if not student:
+        flash('Student not found', 'error')
+        return redirect(url_for('students'))
+
+    student_data = row_to_dict(student)
+    photo_url = None
+    image_path = student_data.get('image_path')
+    if image_path:
+        relative_image_path = os.path.normpath(image_path)
+        static_root = os.path.realpath(app.static_folder)
+        photo_path = os.path.realpath(os.path.join(static_root, relative_image_path))
+        try:
+            is_inside_static = os.path.commonpath((static_root, photo_path)) == static_root
+        except ValueError:
+            is_inside_static = False
+
+        if is_inside_static and os.path.isfile(photo_path):
+            photo_url = url_for(
+                'static',
+                filename=relative_image_path.replace(os.sep, '/')
+            )
+
+    return render_template(
+        'student_profile.html',
+        student=student_data,
+        photo_url=photo_url
+    )
+
+
+def render_registration_form():
+    return render_template('register_student.html')
+
+
 @app.route('/register-student', methods=['GET', 'POST'])
 @login_required
 def register_student():
     """Register new student with face capture"""
     if request.method == 'POST':
-        # Get form data
         name = request.form.get('name', '').strip()
         roll_number = request.form.get('roll_number', '').strip()
-        class_name = request.form.get('class_name', '').strip()
+        date_of_birth = request.form.get('date_of_birth', '').strip()
+        gender = request.form.get('gender', '').strip()
         mobile = request.form.get('mobile', '').strip()
         email = request.form.get('email', '').strip()
-        gender = request.form.get('gender', '').strip()
         address = request.form.get('address', '').strip()
+        prn_number = request.form.get('prn_number', '').strip()
+        course = request.form.get('course', '').strip()
+        academic_year = request.form.get('academic_year', '').strip()
+        division = request.form.get('division', '').strip()
         
-        if not name or not roll_number or not class_name:
-            flash('Name, Roll Number and Class are required', 'error')
-            return render_template('register_student.html')
+        required_fields = {
+            'Full Name': name,
+            'Date of Birth': date_of_birth,
+            'Gender': gender,
+            'Mobile Number': mobile,
+            'Email ID': email,
+            'Address': address,
+            'Roll Number': roll_number,
+            'PRN Number': prn_number,
+            'Course': course,
+            'Academic Year': academic_year,
+            'Division': division,
+        }
+        missing_fields = [label for label, value in required_fields.items() if not value]
+        if missing_fields:
+            flash('Please complete all required fields: ' + ', '.join(missing_fields), 'error')
+            return render_registration_form()
+
+        try:
+            birth_date = datetime.strptime(date_of_birth, '%Y-%m-%d').date()
+        except ValueError:
+            flash('Enter a valid Date of Birth.', 'error')
+            return render_registration_form()
+        if birth_date > datetime.now().date():
+            flash('Date of Birth cannot be in the future.', 'error')
+            return render_registration_form()
+
+        normalized_mobile = re.sub(r'[\s()-]', '', mobile)
+        if not re.fullmatch(r'\+?[0-9]{10,15}', normalized_mobile):
+            flash('Enter a valid mobile number with 10 to 15 digits.', 'error')
+            return render_registration_form()
+        if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
+            flash('Enter a valid email address.', 'error')
+            return render_registration_form()
+        if gender not in {'Male', 'Female', 'Other'}:
+            flash('Select a valid gender.', 'error')
+            return render_registration_form()
         
         conn = get_db_connection()
-        
-        # Check for duplicate roll number
-        existing = conn.execute('SELECT * FROM students WHERE roll_number = ? AND status = ?', 
-                               (roll_number, 'active')).fetchone()
-        if existing:
-            flash('Roll number already exists', 'error')
-            conn.close()
-            return render_template('register_student.html')
-        
-        # Get face images from form
-        face_images_data = request.form.getlist('face_images')
-        
-        if len(face_images_data) < MIN_FACE_IMAGES:
-            flash(f'Please capture at least {MIN_FACE_IMAGES} face images', 'error')
-            conn.close()
-            return render_template('register_student.html')
-        
-        # Process face images and create encoding
+        student_folder = None
+        saved_image_paths = []
+        registration_committed = False
         try:
-            encodings = []
-            for img_data in face_images_data:
-                # Remove data URL prefix if present
-                if ',' in img_data:
-                    img_data = img_data.split(',')[1]
-                
-                # Decode base64 image
-                img_bytes = base64.b64decode(img_data)
-                img_array = np.frombuffer(img_bytes, dtype=np.uint8)
-                img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
-                
-                # Get face encoding
-                rgb_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-                encodes = face_recognition.face_encodings(rgb_img)
-                
-                if encodes:
-                    encodings.append(encodes[0])
-            
-            if len(encodings) < MIN_FACE_IMAGES:
-                flash(f'Could not detect face in enough images. Please capture clear face images.', 'error')
-                conn.close()
-                return render_template('register_student.html')
-            
-            # Average all encodings to get final encoding
-            final_encoding = np.mean(encodings, axis=0)
+            existing = conn.execute(
+                'SELECT 1 FROM students WHERE roll_number = ?',
+                (roll_number,)
+            ).fetchone()
+            if existing:
+                flash('Roll number already exists', 'error')
+                return render_registration_form()
+
+            existing = conn.execute(
+                'SELECT 1 FROM students WHERE prn_number = ? COLLATE NOCASE',
+                (prn_number,)
+            ).fetchone()
+            if existing:
+                flash('PRN number already exists', 'error')
+                return render_registration_form()
+
+            img_data = request.form.get('face_image', '').strip()
+            if not img_data:
+                raise ValueError('Capture a webcam photo with one detectable face before saving.')
+            header, separator, payload = img_data.partition(',')
+            if not separator or not header.lower().startswith('data:image/jpeg;base64'):
+                raise ValueError('The captured photo is not a valid webcam image.')
+            try:
+                img_bytes = base64.b64decode(payload, validate=True)
+            except (binascii.Error, ValueError) as error:
+                raise ValueError('The captured photo is not valid image data.') from error
+
+            img_array = np.frombuffer(img_bytes, dtype=np.uint8)
+            img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
+            if img is None:
+                raise ValueError('The captured photo could not be decoded.')
+
+            rgb_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+            encodings = face_recognition.face_encodings(rgb_img)
+            if len(encodings) != 1:
+                raise ValueError(
+                    'The captured photo must contain exactly one detectable face; '
+                    f'found {len(encodings)}.'
+                )
+
+            final_encoding = encodings[0]
             encoding_blob = pickle.dumps(final_encoding)
-            
-            # Save a sample image (save to static/face_images but store relative path in DB)
-            student_folder = os.path.join(FACE_IMAGES_FOLDER, roll_number)
-            os.makedirs(student_folder, exist_ok=True)
-            sample_image_full_path = os.path.join(student_folder, 'sample.jpg')
-            sample_image_path = os.path.join('face_images', roll_number, 'sample.jpg').replace('\\', '/')
-            
-            # Save first image as sample
-            img_data = face_images_data[0]
-            if ',' in img_data:
-                img_data = img_data.split(',')[1]
-            img_bytes = base64.b64decode(img_data)
-            with open(sample_image_full_path, 'wb') as f:
-                f.write(img_bytes)
-            
-            # Check for duplicate face (compare with existing students)
+
             existing_students = conn.execute('SELECT * FROM students WHERE face_encoding IS NOT NULL AND status = ?', ('active',)).fetchall()
-            
             for existing_student in existing_students:
                 existing_encoding = pickle.loads(existing_student['face_encoding'])
                 distance = face_recognition.face_distance([existing_encoding], final_encoding)[0]
-                
                 if distance < TOLERANCE:
                     flash(f'Duplicate face detected! This face is already registered for {existing_student["name"]}', 'error')
-                    conn.close()
-                    return render_template('register_student.html')
-            
-            # Insert student into database
+                    return render_registration_form()
+
+            os.makedirs(FACE_IMAGES_FOLDER, exist_ok=True)
+            student_folder = os.path.join(FACE_IMAGES_FOLDER, uuid.uuid4().hex)
+            os.makedirs(student_folder)
+            image_path = os.path.join(student_folder, 'photo.jpg')
+            saved_image_paths.append(image_path)
+            with open(image_path, 'wb') as image_file:
+                image_file.write(img_bytes)
+
+            sample_image_path = os.path.relpath(
+                image_path,
+                os.path.dirname(FACE_IMAGES_FOLDER)
+            ).replace(os.sep, '/')
             cursor = conn.execute('''
-                INSERT INTO students (name, roll_number, class_name, mobile, email, gender, address, face_encoding, image_path)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (name, roll_number, class_name, mobile, email, gender, address, encoding_blob, sample_image_path))
-            
+                INSERT INTO students (
+                    name, roll_number, class_name, mobile, email, gender, address,
+                    date_of_birth, prn_number, course, academic_year, division,
+                    face_encoding, image_path
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                name, roll_number, course, mobile, email, gender, address,
+                date_of_birth, prn_number, course, academic_year, division,
+                encoding_blob, sample_image_path
+            ))
             conn.commit()
-            conn.close()
-            
-            flash(f'Student {name} registered successfully!', 'success')
+            registration_committed = True
+            flash(
+                f'Student {name} registered successfully! Student ID: {cursor.lastrowid}',
+                'success'
+            )
             return redirect(url_for('students'))
-            
+
+        except ValueError as error:
+            conn.rollback()
+            flash(str(error), 'error')
+            return render_registration_form()
+        except sqlite3.IntegrityError as error:
+            conn.rollback()
+            if 'roll_number' in str(error):
+                flash('Roll number already exists', 'error')
+            elif 'prn_number' in str(error) or 'idx_students_prn_number' in str(error):
+                flash('PRN number already exists', 'error')
+            else:
+                app.logger.exception('Student registration failed due to a database constraint')
+                flash('Student registration failed because of a database constraint.', 'error')
+            return render_registration_form()
         except Exception as e:
+            conn.rollback()
+            app.logger.exception('Student registration failed')
             flash(f'Error during registration: {str(e)}', 'error')
+            return render_registration_form()
+        finally:
+            if not registration_committed:
+                for image_path in saved_image_paths:
+                    try:
+                        os.remove(image_path)
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        app.logger.exception('Could not remove an unregistered face image')
+                if student_folder:
+                    try:
+                        os.rmdir(student_folder)
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        app.logger.exception('Could not remove an unregistered student image folder')
             conn.close()
-            return render_template('register_student.html')
-    
-    return render_template('register_student.html')
+
+    return render_registration_form()
 
 
 @app.route('/edit-student/<int:student_id>', methods=['GET', 'POST'])
@@ -321,8 +450,10 @@ def edit_student(student_id):
             return render_template('edit_student.html', student=row_to_dict(student))
         
         # Check for duplicate roll number (excluding current student)
-        existing = conn.execute('SELECT * FROM students WHERE roll_number = ? AND id != ? AND status = ?', 
-                               (roll_number, student_id, 'active')).fetchone()
+        existing = conn.execute(
+            'SELECT 1 FROM students WHERE roll_number = ? AND id != ?',
+            (roll_number, student_id)
+        ).fetchone()
         if existing:
             flash('Roll number already exists', 'error')
             conn.close()
@@ -543,47 +674,109 @@ def reports():
     return render_template('reports.html')
 
 
+def _report_photo_url(image_path):
+    if not image_path:
+        return None
+    relative_path = os.path.normpath(image_path)
+    static_root = os.path.realpath(app.static_folder)
+    photo_path = os.path.realpath(os.path.join(static_root, relative_path))
+    try:
+        is_inside_static = os.path.commonpath((static_root, photo_path)) == static_root
+    except ValueError:
+        return None
+    if not is_inside_static or not os.path.isfile(photo_path):
+        return None
+    return url_for('static', filename=relative_path.replace(os.sep, '/'))
+
+
+def _report_page_args():
+    try:
+        page = int(request.args.get('page', '1'))
+        page_size = int(request.args.get('page_size', '25'))
+    except ValueError as error:
+        raise ReportFilterError('Page and page size must be integers.') from error
+    return page, page_size
+
+
+@app.route('/api/reports/options')
+@login_required
+def report_filter_options():
+    return jsonify(get_report_filter_options())
+
+
+@app.route('/api/reports/dashboard')
+@login_required
+def report_dashboard_data():
+    try:
+        page, page_size = _report_page_args()
+        data = build_report_data(
+            request.args,
+            page=page,
+            page_size=page_size
+        )
+    except ReportFilterError as error:
+        return jsonify({'error': str(error)}), 400
+
+    for student in data['students']:
+        student['photo_url'] = _report_photo_url(student['image_path'])
+    for record in data['records']:
+        record['photo_url'] = _report_photo_url(record['image_path'])
+    return jsonify(data)
+
+
+@app.route('/api/reports/student/<int:student_id>')
+@login_required
+def individual_report_data(student_id):
+    filters = {
+        key: request.args.get(key, '')
+        for key in ('date_from', 'date_to')
+    }
+    try:
+        data = build_report_data(
+            filters,
+            student_id=student_id,
+            page=1,
+            page_size=None
+        )
+    except ReportFilterError as error:
+        return jsonify({'error': str(error)}), 400
+
+    if not data['students']:
+        return jsonify({'error': 'Student not found.'}), 404
+
+    student = data['students'][0]
+    student['photo_url'] = _report_photo_url(student['image_path'])
+    monthly = {}
+    for record in data['records']:
+        month = record['date'][:7]
+        counts = monthly.setdefault(month, {'present': 0, 'absent': 0, 'late': 0})
+        if record['is_attended']:
+            counts['present'] += 1
+            if record['status'].casefold() == 'late':
+                counts['late'] += 1
+        else:
+            counts['absent'] += 1
+    return jsonify({
+        'student': student,
+        'stats': data['stats'],
+        'history': data['records'],
+        'monthly': {
+            'labels': sorted(monthly),
+            'present': [monthly[month]['present'] for month in sorted(monthly)],
+            'absent': [monthly[month]['absent'] for month in sorted(monthly)],
+        },
+    })
+
+
 @app.route('/get-attendance-report')
 @login_required
 def get_attendance_report():
     """Get attendance report with filters"""
-    date_from = request.args.get('date_from', '')
-    date_to = request.args.get('date_to', '')
-    student_id = request.args.get('student_id', '')
-    class_name = request.args.get('class_name', '')
-    
-    conn = get_db_connection()
-    
-    query = '''
-        SELECT a.*, s.name, s.roll_number, s.class_name 
-        FROM attendance a 
-        JOIN students s ON a.student_id = s.id 
-        WHERE 1=1
-    '''
-    params = []
-    
-    if date_from:
-        query += ' AND a.date >= ?'
-        params.append(date_from)
-    
-    if date_to:
-        query += ' AND a.date <= ?'
-        params.append(date_to)
-    
-    if student_id:
-        query += ' AND s.id = ?'
-        params.append(int(student_id))
-    
-    if class_name:
-        query += ' AND s.class_name = ?'
-        params.append(class_name)
-    
-    query += ' ORDER BY a.date DESC, a.entry_time DESC'
-    
-    attendance = conn.execute(query, params).fetchall()
-    conn.close()
-    
-    return jsonify(row_to_dicts(attendance))
+    try:
+        data = build_report_data(request.args, page=1, page_size=None)
+    except ReportFilterError as error:
+        return jsonify({'error': str(error)}), 400
+    return jsonify(data['records'])
 
 
 @app.route('/get-classes')
@@ -608,116 +801,88 @@ def get_students_list():
     return jsonify(row_to_dicts(students))
 
 
+def _send_report_export(file_format, scope, args, student_id=None):
+    allowed_scopes = {
+        'csv': {'overall', 'mca', 'mba', 'student-wise'},
+        'excel': {'overall', 'mca', 'mba', 'student-wise'},
+        'pdf': {'overall', 'mca', 'mba'},
+    }
+    if file_format not in allowed_scopes or scope not in allowed_scopes[file_format]:
+        abort(404)
+
+    course_scope = scope.upper() if scope in {'mca', 'mba'} else None
+    try:
+        if file_format == 'csv':
+            output = create_csv_report(args, scope, student_id)
+            mimetype = 'text/csv; charset=utf-8'
+        elif file_format == 'excel':
+            output = create_excel_report(args, course_scope, student_id)
+            mimetype = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        else:
+            output = create_pdf_report(args, course_scope, student_id)
+            mimetype = 'application/pdf'
+    except ReportFilterError as error:
+        abort(400, description=str(error))
+    except ReportNotFoundError as error:
+        abort(404, description=str(error))
+
+    if student_id is not None:
+        filename = f'Student_{student_id}_Attendance_Report'
+    elif file_format == 'csv':
+        filename = {
+            'overall': 'Overall_Attendance_Report',
+            'mca': 'MCA_Attendance_Report',
+            'mba': 'MBA_Attendance_Report',
+            'student-wise': 'Student_Wise_Report',
+        }[scope]
+    else:
+        filename = {
+            'overall': 'Overall_Attendance_Report',
+            'mca': 'MCA_Attendance_Report',
+            'mba': 'MBA_Attendance_Report',
+            'student-wise': 'Student_Wise_Attendance_Report',
+        }[scope]
+
+    extension = {'csv': 'csv', 'excel': 'xlsx', 'pdf': 'pdf'}[file_format]
+    return send_file(
+        output,
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=f'{filename}.{extension}'
+    )
+
+
+@app.route('/reports/export/<file_format>/<scope>')
+@login_required
+def reports_export(file_format, scope):
+    return _send_report_export(file_format, scope, request.args)
+
+
+@app.route('/reports/export/student/<int:student_id>/<file_format>')
+@login_required
+def individual_report_export(student_id, file_format):
+    if file_format not in {'excel', 'pdf'}:
+        abort(404)
+    return _send_report_export(
+        file_format,
+        'overall',
+        request.args,
+        student_id=student_id
+    )
+
+
 @app.route('/export-csv')
 @login_required
 def export_csv():
     """Export attendance to CSV"""
-    date_from = request.args.get('date_from', '')
-    date_to = request.args.get('date_to', '')
-    student_id = request.args.get('student_id', '')
-    class_name = request.args.get('class_name', '')
-    
-    conn = get_db_connection()
-    
-    query = '''
-        SELECT a.date, a.entry_time, a.exit_time, a.status, s.name, s.roll_number, s.class_name 
-        FROM attendance a 
-        JOIN students s ON a.student_id = s.id 
-        WHERE 1=1
-    '''
-    params = []
-    
-    if date_from:
-        query += ' AND a.date >= ?'
-        params.append(date_from)
-    
-    if date_to:
-        query += ' AND a.date <= ?'
-        params.append(date_to)
-    
-    if student_id:
-        query += ' AND s.id = ?'
-        params.append(int(student_id))
-    
-    if class_name:
-        query += ' AND s.class_name = ?'
-        params.append(class_name)
-    
-    query += ' ORDER BY a.date DESC, a.entry_time DESC'
-    
-    attendance = conn.execute(query, params).fetchall()
-    conn.close()
-    
-    # Create DataFrame and export to CSV
-    df = pd.DataFrame(row_to_dicts(attendance))
-    df.columns = ['Date', 'Entry Time', 'Exit Time', 'Status', 'Name', 'Roll Number', 'Class']
-    
-    buffer = io.StringIO()
-    df.to_csv(buffer, index=False)
-    buffer.seek(0)
-    
-    return send_file(
-        io.BytesIO(buffer.getvalue().encode('utf-8')),
-        mimetype='text/csv',
-        as_attachment=True,
-        download_name=f'attendance_{date_from}_to_{date_to}.csv'
-    )
+    return _send_report_export('csv', 'overall', request.args)
 
 
 @app.route('/export-excel')
 @login_required
 def export_excel():
     """Export attendance to Excel"""
-    date_from = request.args.get('date_from', '')
-    date_to = request.args.get('date_to', '')
-    student_id = request.args.get('student_id', '')
-    class_name = request.args.get('class_name', '')
-    
-    conn = get_db_connection()
-    
-    query = '''
-        SELECT a.date, a.entry_time, a.exit_time, a.status, s.name, s.roll_number, s.class_name 
-        FROM attendance a 
-        JOIN students s ON a.student_id = s.id 
-        WHERE 1=1
-    '''
-    params = []
-    
-    if date_from:
-        query += ' AND a.date >= ?'
-        params.append(date_from)
-    
-    if date_to:
-        query += ' AND a.date <= ?'
-        params.append(date_to)
-    
-    if student_id:
-        query += ' AND s.id = ?'
-        params.append(int(student_id))
-    
-    if class_name:
-        query += ' AND s.class_name = ?'
-        params.append(class_name)
-    
-    query += ' ORDER BY a.date DESC, a.entry_time DESC'
-    
-    attendance = conn.execute(query, params).fetchall()
-    conn.close()
-    
-    # Create DataFrame and export to Excel
-    df = pd.DataFrame(row_to_dicts(attendance))
-    df.columns = ['Date', 'Entry Time', 'Exit Time', 'Status', 'Name', 'Roll Number', 'Class']
-    
-    buffer = io.BytesIO()
-    df.to_excel(buffer, index=False, engine='openpyxl')
-    buffer.seek(0)
-    
-    return send_file(
-        buffer,
-        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        as_attachment=True,
-        download_name=f'attendance_{date_from}_to_{date_to}.xlsx'
-    )
+    return _send_report_export('excel', 'overall', request.args)
 
 
 @app.route('/attendance-percentage')

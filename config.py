@@ -1,11 +1,13 @@
 import os
 
+BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+
 # Flask Configuration
 SECRET_KEY = 'face-attendance-system-secret-key-2024'
 DEBUG = True
 
 # Database Configuration
-DATABASE = 'attendance.db'
+DATABASE = os.path.join(BASE_DIR, 'attendance.db')
 
 # Face Recognition Configuration
 TOLERANCE = 0.6  # Lower = more strict face matching
@@ -18,8 +20,9 @@ EARLY_EXIT_HOUR = 17  # 5:00 PM
 EARLY_EXIT_MINUTE = 0
 
 # Image Configuration
-FACE_IMAGES_FOLDER = 'static/face_images'
+FACE_IMAGES_FOLDER = os.path.join(BASE_DIR, 'static', 'face_images')
 MIN_FACE_IMAGES = 1  # Minimum images to capture for enrollment
+MAX_FACE_IMAGES = 10  # Maximum images captured during enrollment
 
 # Session Configuration
 SESSION_LIFETIME = 3600  # 1 hour in seconds
